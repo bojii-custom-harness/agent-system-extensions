@@ -26,7 +26,8 @@ jobs:
       - run: npm run extensions:verify
       - name: Pack and launch both CLI entry points
         run: |
+          version="$(node -p "require('./packages/cli/package.json').version")"
           npm pack ./packages/cli --pack-destination "$RUNNER_TEMP"
-          npm install --prefix "$RUNNER_TEMP/cli-install" "$RUNNER_TEMP/agent-system-extension-distribution-cli-1.0.2.tgz"
+          npm install --prefix "$RUNNER_TEMP/cli-install" "$RUNNER_TEMP/agent-system-extension-distribution-cli-${version}.tgz"
           "$RUNNER_TEMP/cli-install/node_modules/.bin/aicxt-download" --help
-          "$RUNNER_TEMP/cli-install/node_modules/.bin/extension-catalog" --help
+          "$RUNNER_TEMP/cli-install/node_modules/.bin/extension-catalog" latest --help
