@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - 'cli/v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Exact CLI tag to publish or retry
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -14,17 +20,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.tag || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+      - run: npm ci
       - run: npm test
       - name: Create the prebuilt, self-contained npm tarball
         run: npm pack ./packages/cli --pack-destination "$RUNNER_TEMP"
       - name: Publish immutable CLI Release asset (no npm registry publish)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CLI_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           version="$(node -p "require('./packages/cli/package.json').version")"
-          node scripts/publish-cli-release.js "$GITHUB_REF_NAME" "$RUNNER_TEMP/agent-system-extension-distribution-cli-${version}.tgz"
+          node scripts/publish-cli-release.js "$CLI_TAG" "$RUNNER_TEMP/agent-system-extension-distribution-cli-${version}.tgz"
