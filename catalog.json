@@ -150,6 +150,28 @@
       }
     },
     {
+      "id": "azure-devops-platform",
+      "version": "4.1.1",
+      "channel": "stable",
+      "tag": "azure-devops-platform-4.1.1",
+      "asset": {
+        "name": "azure-devops-platform-4.1.1.aicxt",
+        "url": "https://github.com/bojii-custom-harness/agent-system-extensions/releases/download/azure-devops-platform-4.1.1/azure-devops-platform-4.1.1.aicxt",
+        "sha256": "8abdd99a09d9acf992bd10071f8642c74ffc29a08b655158d87d60288bf19fde",
+        "size": 34906
+      },
+      "compatibility": {
+        "agentSystem": "*"
+      },
+      "metadata": {
+        "displayName": "Azure DevOps 平台",
+        "description": "Organization、Project 與 Microsoft Entra SSO；main 與 workflow-test 的 Agent 直接從 shell 使用 Azure CLI，依 Project 共用登入狀態。",
+        "package": {
+          "retirePreviousPluginContributions": true
+        }
+      }
+    },
+    {
       "id": "gitlab",
       "version": "2.0.0",
       "channel": "stable",
