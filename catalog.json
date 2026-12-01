@@ -343,6 +343,29 @@
       }
     },
     {
+      "id": "google-cloud-platform",
+      "version": "2.2.1",
+      "channel": "stable",
+      "tag": "google-cloud-platform-2.2.1",
+      "asset": {
+        "name": "google-cloud-platform-2.2.1.aicxt",
+        "url": "https://github.com/bojii-custom-harness/agent-system-extensions/releases/download/google-cloud-platform-2.2.1/google-cloud-platform-2.2.1.aicxt",
+        "sha256": "7a5130dbc4540f7e5722d939416f2121806f064347a2b4442c3eebf17fa17d86",
+        "size": 26929
+      },
+      "compatibility": {
+        "agentSystem": "*"
+      },
+      "metadata": {
+        "displayName": "Google Cloud Platform",
+        "description": "Google SSO through common Browser Remote with backend-owned CLI and persistent GCP Project selection per Agent System Project.",
+        "package": {
+          "projectOnlyMcp": true,
+          "retirePreviousPluginContributions": true
+        }
+      }
+    },
+    {
       "id": "open-design",
       "version": "2.0.0",
       "channel": "stable",
