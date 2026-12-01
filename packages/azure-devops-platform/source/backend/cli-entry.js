@@ -1,10 +1,11 @@
 import { randomBytes, createHash } from "node:crypto";
 import { request as httpRequest } from "node:http";
+import { createHooks } from "./hooks.js";
 
 const DATA_DESTINATION = "/var/lib/agent-system/extensions";
 const DATA_ROOT = `${DATA_DESTINATION}/azure-devops-platform/projects`;
-const DEFAULT_RUNTIME_IMAGE = "agent-system-extensions/azure-devops-cli-runtime:local";
-const DEFAULT_RUNTIME_CONTAINER = "agent-system-opencode-server";
+const DEFAULT_RUNTIME_IMAGE = "agent-system-extensions/azure-devops-cli-runtime:browser-remote-20261201";
+const DEFAULT_RUNTIME_CONTAINER = "agent-system-backend";
 const DEFAULT_DOCKER_SOCKET = "/var/run/docker.sock";
 const DEFAULT_NETWORK = "agent-system-main";
 const LOGIN_TTL_MS = 5 * 60 * 1000;
@@ -14,16 +15,36 @@ const tenantCache = new Map();
 const SECRET_PATTERN = /(?:bearer\s+)[A-Za-z0-9._~+/=-]+|(["']?(?:pat|token|secret|password|authorization)["']?\s*[:=]\s*["']?)[A-Za-z0-9._~+/=-]{8,}/gi;
 
 export async function activate(_host = {}, dependencies = {}) {
+  const hooks = createHooks(dependencies.hooks);
   const docker = dependencies.docker || dockerRequest;
   const browser = dependencies.browser || browserRemoteRequest;
   const resolveTenant = dependencies.resolveTenant || resolveOrganizationTenant;
   return {
     async handle({ host, request }) {
       if (request.method !== "POST") throw extensionError(405, "ADO_METHOD_NOT_ALLOWED", "Use POST.");
+      if (request.path === "hooks/catalog") {
+        const project = requireProject(request.trustedContext?.agentSystemProject);
+        if (request.body?.refresh !== true) return hooks(project, host, { ...request, body: {} });
+        const context = readTrustedContext(request);
+        const runtime = await inspectRuntime(host, docker);
+        const result = await runCommand(runtime, context, ["devops", "invoke", "--area", "hooks", "--resource", "publishers",
+          "--org", organizationUrl(context.organization), "--http-method", "GET", "--api-version", "7.1",
+          "--query", "value[].supportedEvents[].{id:id,name:name,publisherId:publisherId}", "--output", "json"], docker);
+        const parsed = parseJsonOutput(result.output, "ADO_HOOK_CATALOG_INVALID");
+        if (!Array.isArray(parsed) || !parsed.length || parsed.length > 1000) throw extensionError(502, "ADO_HOOK_CATALOG_INVALID", "Azure DevOps did not return an event catalog.");
+        const events = [...new Map(parsed.filter((item) => typeof item?.id === "string" && /^[a-zA-Z0-9._-]{1,200}$/.test(item.id)
+          && typeof item.name === "string" && item.name.length > 0 && item.name.length <= 300)
+          .map((item) => [item.id, { id: item.id, name: item.name, group: typeof item.publisherId === "string" ? item.publisherId.slice(0, 100) : "Azure DevOps" }])).values()];
+        if (!events.length) throw extensionError(502, "ADO_HOOK_CATALOG_INVALID", "Azure DevOps event catalog is empty.");
+        return hooks(project, host, { ...request, body: { events } });
+      }
+      if (["hooks", "hooks/status", "hooks/start", "hooks/rotate", "hooks/rules", "hooks/targets", "hooks/retry"].includes(request.path)) {
+        return hooks(requireProject(request.trustedContext?.agentSystemProject), host, request);
+      }
       const context = readTrustedContext(request);
       const action = String(request.path || "");
       if (action === "status") return response(await readLoginStatus(host, context, docker, browser, resolveTenant));
-      if (action === "login") return response(await startLogin(host, context, docker, browser, resolveTenant));
+      if (action === "sso/login" || action === "login") return response(await startLogin(host, context, docker, browser, resolveTenant));
       if (action === "cancel") return response(await cancelLogin(host, context, docker, browser));
       if (action === "logout") return response(await logout(host, context, docker, browser));
       if (action === "projects") return response(await listProjects(host, context, docker));
@@ -98,7 +119,8 @@ async function readLoginStatus(host, context, docker, browser, resolveTenant) {
   const runtime = await inspectRuntime(host, docker);
   const login = await findLoginContainer(runtime, context, docker);
   if (login?.state === "running") {
-    return { authenticated: false, login: "pending", project: context.agentSystemProject, browserUrl: browserUrl(login.token) };
+    await bindLoginCallback(host, context, login, docker);
+    return { authenticated: false, login: "pending", project: context.agentSystemProject, browserUrl: browserUrl(login.token), expiresAt: login.expiresAt };
   }
   const tenant = await resolveTenant(context.organization);
   const account = await runCommand(runtime, context, ["account", "show", "--query", "tenantId", "--output", "json"], docker, { allowFailure: true });
@@ -106,6 +128,7 @@ async function readLoginStatus(host, context, docker, browser, resolveTenant) {
   if (typeof accountTenant === "string" && accountTenant.toLowerCase() !== tenant) {
     if (login) {
       await removeContainer(docker, login.id);
+      await host.cancelBrowserOAuthSession?.(login.token);
       await ignoreBrowserRequest(browser, "DELETE", `/sessions/${encodeURIComponent(login.token)}`);
     }
     return { authenticated: false, login: "tenant-mismatch", project: context.agentSystemProject };
@@ -114,12 +137,14 @@ async function readLoginStatus(host, context, docker, browser, resolveTenant) {
   const authenticated = result.exitCode === 0;
   if (login) {
     await removeContainer(docker, login.id);
+    await host.cancelBrowserOAuthSession?.(login.token);
     await ignoreBrowserRequest(browser, "DELETE", `/sessions/${encodeURIComponent(login.token)}`);
   }
   return { authenticated, login: authenticated ? "succeeded" : login ? "failed" : "idle", project: context.agentSystemProject };
 }
 
 async function startLogin(host, context, docker, browser, resolveTenant) {
+  if (!host.registerBrowserOAuthSession) throw extensionError(503, "ADO_BROWSER_CALLBACK_UNAVAILABLE", "請升級宿主以支援 backend SSO 的通用 Browser Remote callback。");
   const runtime = await inspectRuntime(host, docker);
   const status = await readLoginStatus(host, context, docker, browser, resolveTenant);
   if (status.authenticated) return status;
@@ -137,23 +162,28 @@ async function startLogin(host, context, docker, browser, resolveTenant) {
     "--signal=TERM", "--kill-after=5s", "300s", "/usr/bin/az", "login", "--tenant", tenant, "--allow-no-subscriptions", "--only-show-errors",
   ], docker, {
     entrypoint: ["/usr/bin/timeout"],
-    networkMode: `container:${runtime.containerName}`,
+    networkMode: runtime.networkName,
     environment: [
       "AZURE_LOGGING_ENABLE_LOG_FILE=false",
       "AZURE_CORE_LOGIN_EXPERIENCE_V2=off",
       `BROWSER=/usr/local/bin/azure-devops-browser-remote %s`,
       `BROWSER_REMOTE_SESSION_TOKEN=${token}`,
+      `BROWSER_REMOTE_BASE_URL=${process.env.BROWSER_REMOTE_BASE_URL || "http://browser-remote:3001"}`,
     ],
     labels: {
       "agent-system.extension": "azure-devops-platform",
       "agent-system.project": context.agentSystemProject,
       "agent-system.operation": "login",
       "agent-system.runtime": runtime.containerName,
+      "agent-system.login-expires-at": String(expiresAt),
     },
   });
-    await docker("POST", `/containers/${encodeURIComponent(created.id)}/start`, undefined, 15_000);
+    await bindLoginCallback(host, context, { id: created.id, token, expiresAt }, docker);
+    const started = await docker("POST", `/containers/${encodeURIComponent(created.id)}/start`, undefined, 15_000);
+    if (started.status < 200 || started.status >= 300) throw new Error("CLI login could not start");
   } catch {
     if (created) await removeContainer(docker, created.id);
+    await host.cancelBrowserOAuthSession?.(token);
     await ignoreBrowserRequest(browser, "DELETE", `/sessions/${encodeURIComponent(token)}`);
     throw extensionError(503, "ADO_LOGIN_START_FAILED", "Azure DevOps browser sign-in could not be started.");
   }
@@ -168,6 +198,7 @@ async function cancelLogin(host, context, docker, browser) {
     try { await docker("POST", `/containers/${encodeURIComponent(login.id)}/stop?t=5`, undefined, 10_000); } catch {}
   }
   await removeContainer(docker, login.id);
+  await host.cancelBrowserOAuthSession?.(login.token);
   await ignoreBrowserRequest(browser, "DELETE", `/sessions/${encodeURIComponent(login.token)}`);
   return { cancelled: true, project: context.agentSystemProject };
 }
@@ -183,25 +214,26 @@ async function logout(host, context, docker, browser) {
 }
 
 async function inspectRuntime(host, docker) {
-  const containerName = process.env.OPENCODE_CONTAINER_NAME || DEFAULT_RUNTIME_CONTAINER;
-  if (!/^[A-Za-z0-9_.-]{1,128}$/.test(containerName)) throw extensionError(503, "ADO_RUNTIME_INVALID", "The configured OpenCode runtime identity is invalid.");
+  const containerName = process.env.AZURE_DEVOPS_BACKEND_CONTAINER || process.env.HOSTNAME || DEFAULT_RUNTIME_CONTAINER;
+  if (!/^[A-Za-z0-9_.-]{1,128}$/.test(containerName)) throw extensionError(503, "ADO_RUNTIME_INVALID", "The configured backend identity is invalid.");
   let inspected;
   try { inspected = await docker("GET", `/containers/${encodeURIComponent(containerName)}/json`); }
-  catch { throw extensionError(503, "ADO_RUNTIME_UNAVAILABLE", "The OpenCode runtime is unavailable."); }
+  catch { throw extensionError(503, "ADO_RUNTIME_UNAVAILABLE", "The backend CLI host is unavailable."); }
   const container = inspected?.body;
   if (!isRecord(container) || container.State?.Running !== true
-    || container.Config?.Labels?.["com.docker.compose.service"] !== "opencode-server") {
-    throw extensionError(503, "ADO_RUNTIME_UNAVAILABLE", "The OpenCode runtime is not running.");
+    || container.Config?.Labels?.["com.docker.compose.service"] !== "backend") {
+    throw extensionError(503, "ADO_RUNTIME_UNAVAILABLE", "The backend CLI host is not running.");
   }
   const mounts = Array.isArray(container.Mounts) ? container.Mounts : [];
-  const extensionMounts = mounts.filter((mount) => mount?.Destination === DATA_DESTINATION && mount?.Type === "volume" && typeof mount.Name === "string");
-  if (extensionMounts.length !== 1) throw extensionError(503, "ADO_RUNTIME_VOLUME_INVALID", "The shared Extension data volume is not mounted in the OpenCode runtime.");
-  const networkName = process.env.AZURE_DEVOPS_CLI_DOCKER_NETWORK || DEFAULT_NETWORK;
+  const directMount = mounts.find((mount) => mount?.Destination === DATA_DESTINATION && mount?.Type === "volume" && typeof mount.Name === "string");
+  const extensionMount = directMount || mounts.find((mount) => mount?.Destination === "/var/lib/agent-system" && mount?.Type === "volume" && typeof mount.Name === "string");
+  if (!extensionMount) throw extensionError(503, "ADO_RUNTIME_VOLUME_INVALID", "The Extension data volume is not mounted in the backend.");
+  const networkName = process.env.AZURE_DEVOPS_CLI_DOCKER_NETWORK || process.env.GCP_CLI_DOCKER_NETWORK || Object.keys(container.NetworkSettings?.Networks || {})[0] || DEFAULT_NETWORK;
   if (!/^[A-Za-z0-9_.-]{1,128}$/.test(networkName)) throw extensionError(503, "ADO_RUNTIME_NETWORK_INVALID", "The Azure DevOps CLI network is invalid.");
   return {
-    containerName,
-    volumeName: extensionMounts[0].Name,
-    volumeOptions: container.HostConfig?.Mounts?.find((mount) => mount.Target === DATA_DESTINATION)?.VolumeOptions,
+    containerName: container.Name?.replace(/^\//, "") || containerName,
+    volumeName: extensionMount.Name,
+    volumeOptions: directMount ? container.HostConfig?.Mounts?.find((mount) => mount.Target === DATA_DESTINATION)?.VolumeOptions : { Subpath: "extensions" },
     networkName,
     image: process.env.AZURE_DEVOPS_CLI_RUNTIME_IMAGE || DEFAULT_RUNTIME_IMAGE,
     configRoot: `${DATA_ROOT}/${contextProjectFromHost(host)}/.azure`,
@@ -301,7 +333,30 @@ async function findLoginContainer(runtime, context, docker) {
   const env = inspected.body?.Config?.Env;
   const token = Array.isArray(env) ? env.find((value) => typeof value === "string" && value.startsWith("BROWSER_REMOTE_SESSION_TOKEN="))?.slice("BROWSER_REMOTE_SESSION_TOKEN=".length) : undefined;
   if (!token || !/^[A-Za-z0-9_-]{32,128}$/.test(token)) return undefined;
-  return { id: item.Id, state: inspected.body?.State?.Running === true ? "running" : "exited", token };
+  return { id: item.Id, state: inspected.body?.State?.Running === true ? "running" : "exited", token, expiresAt: Number(inspected.body?.Config?.Labels?.["agent-system.login-expires-at"]) };
+}
+
+async function bindLoginCallback(host, context, login, docker) {
+  if (!host.registerBrowserOAuthSession) throw extensionError(503, "ADO_BROWSER_CALLBACK_UNAVAILABLE", "Backend Browser Remote callback support is unavailable.");
+  await host.registerBrowserOAuthSession(login.token, login.expiresAt, async ({ query, method = "GET", form, callbackPort, callbackPath }) => {
+    const inspected = await docker("GET", `/containers/${encodeURIComponent(login.id)}/json`);
+    const labels = inspected.body?.Config?.Labels;
+    if (!inspected.body?.State?.Running || labels?.["agent-system.project"] !== context.agentSystemProject || labels?.["agent-system.extension"] !== "azure-devops-platform" || labels?.["agent-system.operation"] !== "login") {
+      throw extensionError(403, "ADO_LOGIN_CALLBACK_EXPIRED", "原始登入程序已停止，請重新登入。");
+    }
+    const script = `const u=new URL(process.argv[1]);const method=process.argv[2];fetch(u,{method,...(method==='POST'?{headers:{'content-type':'application/x-www-form-urlencoded'},body:process.argv[3]}:{}),redirect:'manual',signal:AbortSignal.timeout(15000)}).then(async r=>console.log(JSON.stringify({status:r.status,text:await r.text(),contentType:r.headers.get('content-type')}))).catch(()=>process.exit(1));`;
+    const callback = new URL(`http://127.0.0.1:${callbackPort}${callbackPath}`); callback.search = query;
+    const created = await docker("POST", `/containers/${encodeURIComponent(login.id)}/exec`, { AttachStdout: true, AttachStderr: true, Cmd: ["node", "-e", script, callback.toString(), method, form || ""] });
+    const execID = created.body?.Id;
+    if (typeof execID !== "string" || !/^[a-f0-9]{32,64}$/i.test(execID)) throw extensionError(502, "ADO_LOGIN_CALLBACK_FAILED", "無法轉送 Microsoft 登入 callback。");
+    const output = await docker("POST", `/exec/${execID}/start`, { Detach: false, Tty: false }, 20_000);
+    const state = await docker("GET", `/exec/${execID}/json`);
+    if (state.body?.ExitCode !== 0 || output.truncated) throw extensionError(502, "ADO_LOGIN_CALLBACK_FAILED", "Microsoft 登入 callback 轉送失敗。");
+    const result = parseJsonOutput(decodeDockerStream(output.bytes || Buffer.from(output.text || "")), "ADO_LOGIN_CALLBACK_FAILED");
+    // Do not forward provider HTML or callback secrets into the application page.
+    if (!Number.isInteger(result.status) || result.status < 200 || result.status >= 400) throw extensionError(502, "ADO_LOGIN_CALLBACK_FAILED", "Microsoft 登入程序拒絕 callback。");
+    return { status: 200, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }, body: "Microsoft 登入已回傳，請返回 Agent System 查看登入狀態。" };
+  });
 }
 
 async function stopContainer(docker, id) {
@@ -313,7 +368,7 @@ async function removeContainer(docker, id) {
 }
 
 async function browserRemoteRequest(method, pathname, body) {
-  const base = String(process.env.BROWSER_REMOTE_BASE_URL || "http://opencode-server:3001").replace(/\/+$/, "");
+  const base = String(process.env.BROWSER_REMOTE_BASE_URL || "http://browser-remote:3001").replace(/\/+$/, "");
   let response;
   try {
     response = await fetch(`${base}${pathname}`, {

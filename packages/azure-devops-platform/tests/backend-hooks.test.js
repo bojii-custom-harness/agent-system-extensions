@@ -35,9 +35,9 @@ test("configure 經實際 handler 將前端預設寫至共用 profile，使用�
   const id = "a".repeat(64);
   const docker = async (method, path, body) => {
     calls.push({ method, path, body });
-    if (path.includes("agent-system-opencode-server/json")) return { body: {
+    if (path.includes(`${process.env.AZURE_DEVOPS_BACKEND_CONTAINER || process.env.HOSTNAME || "agent-system-backend"}/json`)) return { body: {
       State: { Running: true },
-      Config: { Labels: { "com.docker.compose.service": "opencode-server" } },
+      Config: { Labels: { "com.docker.compose.service": "backend" } },
       Mounts: [{ Destination: "/var/lib/agent-system/extensions", Type: "volume", Name: "test-data" }],
       HostConfig: { Mounts: [{ Target: "/var/lib/agent-system/extensions", VolumeOptions: { Subpath: "extensions" } }] },
     } };
@@ -85,9 +85,10 @@ test("已登入其他租戶時回報不符，重新登入必須指定 Organizati
   const created = [];
   const id = "b".repeat(64);
   const docker = async (method, path, body) => {
-    if (path.includes("agent-system-opencode-server/json")) return { body: {
-      State: { Running: true }, Config: { Labels: { "com.docker.compose.service": "opencode-server" } },
-      Mounts: [{ Destination: "/var/lib/agent-system/extensions", Type: "volume", Name: "fixture" }],
+    if (path.includes(`${process.env.AZURE_DEVOPS_BACKEND_CONTAINER || process.env.HOSTNAME || "agent-system-backend"}/json`)) return { body: {
+      State: { Running: true }, Config: { Labels: { "com.docker.compose.service": "backend" } },
+      Mounts: [{ Destination: "/var/lib/agent-system", Type: "volume", Name: "fixture" }],
+      NetworkSettings: { Networks: { "backend-main": {} } },
     } };
     if (path.startsWith("/containers/json?")) return { body: [] };
     if (path.startsWith("/containers/create")) { created.push(body); return { status: 201, body: { Id: id } }; }
@@ -97,14 +98,56 @@ test("已登入其他租戶時回報不符，重新登入必須指定 Organizati
     throw new Error(`未預期呼叫 ${method} ${path}`);
   };
   const runtime = await activate({}, { docker, browser: async () => ({}), resolveTenant: async () => tenant });
-  const call = (path) => runtime.handle({ host: { project: "fixture" }, request: prepareRequest({ method: "POST", path }, {
+  const bindings = [];
+  const call = (path) => runtime.handle({ host: { project: "fixture", registerBrowserOAuthSession: async (...args) => { bindings.push(args); } }, request: prepareRequest({ method: "POST", path }, {
     project: "fixture", settings: { azureDevOps: { organization: "doublecash" } },
   }) });
   assert.deepEqual((await call("status")).body, { authenticated: false, login: "tenant-mismatch", project: "fixture" });
-  const login = (await call("login")).body;
+  const login = (await call("sso/login")).body;
   assert.equal(login.login, "pending");
   const args = created.at(-1).Cmd;
   assert.equal(args[args.indexOf("--tenant") + 1], tenant);
   assert.ok(args.includes("--allow-no-subscriptions"));
-  assert.equal(created.at(-1).HostConfig.NetworkMode, "container:agent-system-opencode-server");
+  assert.equal(created.at(-1).HostConfig.NetworkMode, "backend-main");
+  assert.deepEqual(created.at(-1).HostConfig.Mounts[0].VolumeOptions, { Subpath: "extensions" });
+  assert.equal(bindings.length, 1);
+  assert.equal(typeof bindings[0][2], "function");
+  assert.ok(created.at(-1).Env.includes("BROWSER_REMOTE_BASE_URL=http://browser-remote:3001"));
+});
+
+test("SSO callback reaches only the backend-owned Azure CLI login container", async () => {
+  const containers = new Map();
+  let handler;
+  let loginID;
+  let callbackURL;
+  const docker = async (method, path, body) => {
+    if (path.includes(`${process.env.AZURE_DEVOPS_BACKEND_CONTAINER || process.env.HOSTNAME || "agent-system-backend"}/json`)) return { body: {
+      State: { Running: true }, Config: { Labels: { "com.docker.compose.service": "backend" } },
+      Mounts: [{ Destination: "/var/lib/agent-system", Type: "volume", Name: "fixture" }], NetworkSettings: { Networks: { "backend-main": {} } },
+    } };
+    if (path.startsWith("/containers/json?")) return { body: [] };
+    if (path.startsWith("/containers/create")) {
+      const id = String(containers.size + 1).padStart(64, "a"); containers.set(id, body);
+      if (body.Labels["agent-system.operation"] === "login") loginID = id;
+      return { status: 201, body: { Id: id } };
+    }
+    if (path === `/containers/${loginID}/exec`) { callbackURL = body.Cmd[3]; return { body: { Id: "e".repeat(64) } }; }
+    if (path.startsWith("/exec/") && path.endsWith("/start")) return { bytes: frame(JSON.stringify({ status: 200, text: "provider response" })) };
+    if (path.startsWith("/exec/")) return { body: { ExitCode: 0 } };
+    if (path === `/containers/${loginID}/json`) return { body: { State: { Running: true }, Config: { Labels: containers.get(loginID).Labels } } };
+    if (path.endsWith("/start") || method === "DELETE") return { status: 204 };
+    if (path.endsWith("/json")) return { body: { State: { Running: false, ExitCode: 1 } } };
+    if (path.includes("/logs?")) return { bytes: frame("Please run az login") };
+    throw new Error(`Unexpected Docker request ${method} ${path}`);
+  };
+  const runtime = await activate({}, { docker, browser: async () => ({}), resolveTenant: async () => "362cde52-5afc-46de-838e-c4fecfbe4e75" });
+  const result = await runtime.handle({ host: { project: "fixture", registerBrowserOAuthSession: async (_token, _deadline, callback) => { handler = callback; } },
+    request: prepareRequest({ method: "POST", path: "sso/login" }, { project: "fixture", settings: { azureDevOps: { organization: "contoso" } } }) });
+  assert.equal(result.body.login, "pending");
+  const response = await handler({ query: "?state=fixture&code=synthetic", callbackPort: 8400, callbackPath: "/callback" });
+  assert.equal(callbackURL, "http://127.0.0.1:8400/callback?state=fixture&code=synthetic");
+  assert.equal(response.status, 200);
+  assert.ok(!response.body.includes("synthetic"));
+  containers.get(loginID).Labels["agent-system.project"] = "foreign";
+  await assert.rejects(handler({ query: "?state=fixture", callbackPort: 8400, callbackPath: "/callback" }), { code: "ADO_LOGIN_CALLBACK_EXPIRED" });
 });

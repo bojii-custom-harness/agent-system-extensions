@@ -36,7 +36,7 @@ if (!authorizationUrl || !token || !/^[A-Za-z0-9_-]{32,128}$/.test(token)) {
       && Boolean(redirect.port);
     if (validAuthority && validRedirect) {
       try {
-        const base = "http://127.0.0.1:3001";
+        const base = (process.env.BROWSER_REMOTE_BASE_URL || "http://browser-remote:3001").replace(/\/+$/, "");
         const created = await fetch(`${base}/sessions/${encodeURIComponent(token)}/api/tabs`, {
           method: "POST",
           headers: { "content-type": "application/json" },

@@ -6,7 +6,7 @@ const source = new URL("../source/", import.meta.url);
 
 test("Azure DevOps Extension 提供 shell 設定介面，不再發布 Agent tools", async () => {
   const manifest = JSON.parse(await readFile(new URL("extension.json", source), "utf8"));
-  assert.equal(manifest.version, "4.0.0");
+  assert.equal(manifest.version, "4.1.0");
   assert.equal(manifest.backend.entry, "backend/cli-entry.js");
   assert.equal(manifest.frontend.entry, "frontend/cli-entry.js");
   assert.equal(manifest.pluginContributions, undefined);
