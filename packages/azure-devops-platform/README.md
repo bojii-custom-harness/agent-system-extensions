@@ -1,5 +1,9 @@
 # Azure DevOps Platform
 
+## 4.1.1：修正發布驗證版本
+
+發布驗證使用目前的 4.1.1 套件，避免誤與歷史 4.0.0 套件比較。4.1.0 tag 的 CI 未完成發布。
+
 ## 4.1.0：正式發布（以前一個遠端 tag 4.0.0 為基準）
 
 整合 Service Hooks、事件 JSON 文字處理、通用 Browser Remote SSO、POST callback、登入後自動關閉視窗及返回按鈕。以下 4.5.x／4.6.x 為本機開發階段紀錄，未作為遠端發布版本。
