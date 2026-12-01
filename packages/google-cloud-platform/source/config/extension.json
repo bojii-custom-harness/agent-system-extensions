@@ -3,7 +3,7 @@
     {
       "id": "google-cloud-platform",
       "displayName": "Google Cloud Platform",
-      "description": "由 main OpenCode runtime 透過遠端瀏覽器完成 Google 登入；main 與 workflow-test 共用 Extension data volume 中的 GCP 命名空間，日常操作使用 shell gcloud。",
+      "description": "透過共用 Browser Remote 完成 Google SSO，登入成功後選擇並儲存 GCP Project ID；CLI 與憑證由 Backend 管理。",
       "shortName": "GCP"
     }
   ]

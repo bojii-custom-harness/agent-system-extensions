@@ -14,7 +14,7 @@ const PACKAGES = join(ROOT, "packages");
 const EXTENSION_IDS = ["azure-devops-platform", "google-cloud-platform", "gitlab", "open-design", "xmind"];
 const RELEASE_VERSIONS = {
   "azure-devops-platform": "4.1.1",
-  "google-cloud-platform": "2.0.4",
+  "google-cloud-platform": "2.1.0",
   gitlab: "2.0.0",
   "open-design": "2.0.1",
   xmind: "2.0.1",
@@ -31,6 +31,11 @@ export async function buildExtensionPackage(extensionId) {
   const packageRoot = join(PACKAGES, extensionId);
   const sourceRoot = join(packageRoot, "source");
   const files = await readTree(sourceRoot);
+  if (extensionId === "google-cloud-platform") {
+    const result = await build({ absWorkingDir: ROOT, entryPoints: ["packages/google-cloud-platform/source/backend/entry.js"], bundle: true, platform: "node", format: "esm", target: "node24", write: false });
+    files.set("backend/entry.js", Buffer.from(result.outputFiles[0].contents));
+    files.delete("backend/browser-cli.js");
+  }
   if (extensionId === "azure-devops-platform") {
     const result = await build({
       absWorkingDir: ROOT,

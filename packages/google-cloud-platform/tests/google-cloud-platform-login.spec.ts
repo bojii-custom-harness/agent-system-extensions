@@ -42,11 +42,11 @@ async function mountLoginExtension(page: import("@playwright/test").Page, apiImp
 
 test("缺少 CLI 的已安裝套件顯示準備步驟，且不啟動登入", async ({ page }) => {
   await mountLoginExtension(page, `async (path) => {
-    if (path === "status") throw Object.assign(new Error("missing CLI"), { code: "GCP_RUNTIME_PREFLIGHT_FAILED" });
+    if (path === "status") throw Object.assign(new Error("請先準備 Google Cloud CLI 558.0.0 映像。"), { code: "GCP_RUNTIME_PREFLIGHT_FAILED" });
     if (path === "legacy-cleanup") return { available: false };
     throw new Error("unexpected operation");
   }`)
-  await expect(page.locator("[data-status]")).toContainText("Extension 已安裝")
+  await expect(page.locator("[data-status]")).toContainText("請先準備")
   await expect(page.locator("[data-status]")).toContainText("Google Cloud CLI 558.0.0")
   await expect(page.locator("[data-cleanup]")).toBeHidden()
 })
@@ -62,13 +62,16 @@ test("Google login shows preparation, waits for authorization, and reports the P
           window.__gcpPopupMessage = value
         },
       })
-      return { closed: false, document: { title: "", body }, location: { replace() {} } } as unknown as Window
+      const popup = { closed: false, close() { this.closed = true }, document: { title: "", body }, location: { replace() {} } }
+      window.__gcpPopup = popup
+      return popup as unknown as Window
     }
   })
   await mountLoginExtension(
     page,
     `(async (path) => {
-    if (path === "login") return new Promise((resolve) => { window.__resolveLogin = resolve; });
+    if (path === "sso/login") return new Promise((resolve) => { window.__resolveLogin = resolve; });
+    if (path === "projects") return { projects: [{projectId: "sample-cloud", name: "Sample Cloud"}] };
     if (path === "status") { window.__gcpStatusCalls = (window.__gcpStatusCalls || 0) + 1; return window.__gcpStatusCalls > 1 ? { authenticated: true, project: "sample-project" } : { authenticated: false, project: "sample-project" }; }
     throw new Error("Unexpected Extension API request: " + path);
   })`
@@ -81,7 +84,9 @@ test("Google login shows preparation, waits for authorization, and reports the P
   await page.evaluate(() => window.__resolveLogin?.({ browserUrl: "/browser-remote/?token=short-lived", expiresAt: Date.now() + 60_000 }))
   await expect(page.getByRole("status")).toContainText("等待使用者在遠端瀏覽器完成 Google 授權")
   await page.clock.runFor(2_000)
-  await expect(page.getByRole("status")).toContainText("已成功登入 Google Cloud（Project：sample-project）")
+  await expect(page.locator("[data-status]")).toContainText("已成功登入 Google Cloud")
+  await expect.poll(() => page.evaluate(() => window.__gcpPopup?.closed)).toBe(true)
+  await expect(page.getByLabel("GCP Project ID", { exact: true })).toBeVisible()
 })
 
 test("a blocked popup leaves a retry action and never claims that the remote browser opened", async ({ page }) => {
@@ -95,7 +100,7 @@ test("a blocked popup leaves a retry action and never claims that the remote bro
   await mountLoginExtension(
     page,
     `(async (path) => {
-    if (path === "login") { window.__gcpLoginCalls = (window.__gcpLoginCalls || 0) + 1; return { browserUrl: "/browser-remote/?token=short-lived", expiresAt: Date.now() + 60_000 }; }
+    if (path === "sso/login") { window.__gcpLoginCalls = (window.__gcpLoginCalls || 0) + 1; return { browserUrl: "/browser-remote/?token=short-lived", expiresAt: Date.now() + 60_000 }; }
     return { authenticated: false, project: "sample-project" };
   })`
   )
@@ -118,7 +123,7 @@ test("noopener popup handles are detached securely without being mistaken for bl
     window.open = () => opened as unknown as Window
   })
   await mountLoginExtension(page, `(async (path) => {
-    if (path === "login") return { browserUrl: "/browser-remote/?token=short-lived", expiresAt: Date.now() + 60_000 };
+    if (path === "sso/login") return { browserUrl: "/browser-remote/?token=short-lived", expiresAt: Date.now() + 60_000 };
     return { authenticated: false, project: "sample-project" };
   })`)
 
@@ -138,7 +143,7 @@ test("closing the remote login popup is reported and leaves a retry action", asy
   await mountLoginExtension(
     page,
     `(async (path) => {
-    if (path === "login") return { browserUrl: "/browser-remote/?token=short-lived", expiresAt: Date.now() + 60_000 };
+    if (path === "sso/login") return { browserUrl: "/browser-remote/?token=short-lived", expiresAt: Date.now() + 60_000 };
     if (path === "cancel") { window.__gcpCancelCalls = (window.__gcpCancelCalls || 0) + 1; return { cancelled: true }; }
     return { authenticated: false, project: "sample-project" };
   })`
@@ -162,7 +167,7 @@ test("login setup errors and expired authorization show a retryable result", asy
   await mountLoginExtension(
     page,
     `(async (path) => {
-    if (path === "login") { window.__gcpLoginCalls = (window.__gcpLoginCalls || 0) + 1; if (window.__gcpLoginCalls === 1) throw Object.assign(new Error("browser unavailable"), { code: "GCP_BROWSER_REMOTE_UNAVAILABLE" }); return { browserUrl: "/browser-remote/?token=short-lived", expiresAt: Date.now() + 1_000 }; }
+    if (path === "sso/login") { window.__gcpLoginCalls = (window.__gcpLoginCalls || 0) + 1; if (window.__gcpLoginCalls === 1) throw Object.assign(new Error("browser unavailable"), { code: "GCP_BROWSER_REMOTE_UNAVAILABLE" }); return { browserUrl: "/browser-remote/?token=short-lived", expiresAt: Date.now() + 1_000 }; }
     if (path === "cancel") { window.__gcpCancelCalls = (window.__gcpCancelCalls || 0) + 1; return { cancelled: true }; }
     return { authenticated: false, project: "sample-project" };
   })`
@@ -186,7 +191,7 @@ test("runtime preflight and authorization callback failures expose safe, distinc
   await mountLoginExtension(
     page,
     `(async (path) => {
-    if (path === "login") {
+    if (path === "sso/login") {
       window.__gcpLoginCalls = (window.__gcpLoginCalls || 0) + 1;
       const code = window.__gcpLoginCalls === 1 ? "GCP_RUNTIME_PREFLIGHT_FAILED" : "GCP_LOGIN_PROCESS_FAILED";
       throw Object.assign(new Error("sensitive runtime detail"), { code });
@@ -196,7 +201,7 @@ test("runtime preflight and authorization callback failures expose safe, distinc
   )
 
   await page.getByRole("button", { name: "使用 Google 帳戶登入" }).click()
-  await expect(page.getByRole("status")).toContainText("登入失敗（main runtime 預檢，GCP_RUNTIME_PREFLIGHT_FAILED）")
+  await expect(page.getByRole("status")).toContainText("登入失敗（Backend CLI 預檢，GCP_RUNTIME_PREFLIGHT_FAILED）")
   await expect(page.getByRole("status")).not.toContainText("sensitive runtime detail")
   await page.getByRole("button", { name: "重試登入" }).click()
   await expect(page.getByRole("status")).toContainText("登入失敗（授權回呼，GCP_LOGIN_PROCESS_FAILED）")
@@ -213,7 +218,7 @@ test("a late authorization status cannot replace a newer login attempt", async (
   await mountLoginExtension(
     page,
     `(async (path) => {
-    if (path === "login") return { browserUrl: "/browser-remote/?token=attempt", expiresAt: Date.now() + 60_000 };
+    if (path === "sso/login") return { browserUrl: "/browser-remote/?token=attempt", expiresAt: Date.now() + 60_000 };
     window.__gcpStatusCalls = (window.__gcpStatusCalls || 0) + 1;
     if (window.__gcpStatusCalls === 1) return new Promise((resolve) => { window.__resolveFirstStatus = resolve; });
     return { authenticated: false, project: "sample-project" };
@@ -235,7 +240,7 @@ test("destroying the Extension stops pending login UI updates and further status
   await mountLoginExtension(
     page,
     `(async (path) => {
-    if (path === "login") return { browserUrl: "/browser-remote/?token=short-lived", expiresAt: Date.now() + 60_000 };
+    if (path === "sso/login") return { browserUrl: "/browser-remote/?token=short-lived", expiresAt: Date.now() + 60_000 };
     window.__gcpStatusCalls = (window.__gcpStatusCalls || 0) + 1;
     return { authenticated: false, project: "sample-project" };
   })`
@@ -252,7 +257,7 @@ test("explicit login cancellation asks the Project backend to stop the pending l
   await page.clock.install()
   await page.addInitScript(() => { window.open = () => null })
   await mountLoginExtension(page, `(async (path) => {
-    if (path === "login") return { browserUrl: "/browser-remote/?token=short-lived", expiresAt: Date.now() + 60_000 };
+    if (path === "sso/login") return { browserUrl: "/browser-remote/?token=short-lived", expiresAt: Date.now() + 60_000 };
     if (path === "cancel") { window.__gcpCancelCalls = (window.__gcpCancelCalls || 0) + 1; return { cancelled: true }; }
     return { authenticated: false, project: "sample-project" };
   })`)
@@ -267,7 +272,7 @@ test("cancel response that observes authentication reports success instead of ca
   await page.clock.install()
   await page.addInitScript(() => { window.open = () => null })
   await mountLoginExtension(page, `(async (path) => {
-    if (path === "login") return { browserUrl: "/browser-remote/?token=short-lived", expiresAt: Date.now() + 60_000 };
+    if (path === "sso/login") return { browserUrl: "/browser-remote/?token=short-lived", expiresAt: Date.now() + 60_000 };
     if (path === "cancel") { window.__gcpCancelCalls = (window.__gcpCancelCalls || 0) + 1; return { cancelled: false, authenticated: true, project: "sample-project" }; }
     return { authenticated: false, project: "sample-project" };
   })`)
@@ -275,8 +280,8 @@ test("cancel response that observes authentication reports success instead of ca
   await page.getByRole("button", { name: "使用 Google 帳戶登入" }).click()
   await page.getByRole("button", { name: "取消登入" }).click()
 
-  await expect(page.getByRole("status")).toContainText("已成功登入 Google Cloud（Project：sample-project）")
-  await expect(page.getByRole("status")).not.toContainText("已取消 Google 登入")
+  await expect(page.locator("[data-status]")).toContainText("已成功登入 Google Cloud")
+  await expect(page.locator("[data-status]")).not.toContainText("已取消 Google 登入")
   await expect(page.getByRole("button", { name: "重試登入" })).toBeHidden()
   await expect.poll(() => page.evaluate(() => window.__gcpCancelCalls)).toBe(1)
 })
@@ -285,7 +290,7 @@ test("cancel API failure does not claim that login was cancelled", async ({ page
   await page.clock.install()
   await page.addInitScript(() => { window.open = () => null })
   await mountLoginExtension(page, `(async (path) => {
-    if (path === "login") return { browserUrl: "/browser-remote/?token=short-lived", expiresAt: Date.now() + 60_000 };
+    if (path === "sso/login") return { browserUrl: "/browser-remote/?token=short-lived", expiresAt: Date.now() + 60_000 };
     if (path === "cancel") { window.__gcpCancelCalls = (window.__gcpCancelCalls || 0) + 1; throw new Error("synthetic cancel unavailable"); }
     return { authenticated: false, project: "sample-project" };
   })`)

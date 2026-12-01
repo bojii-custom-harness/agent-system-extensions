@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { request as httpRequest } from "node:http";
+import { createBrowserCLI } from "./browser-cli.js";
 
 const PROJECT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const RUNTIME_CONTAINER_DEFAULT = "agent-system-opencode-server";
@@ -25,6 +26,7 @@ export function createGoogleCloudPlatformBackend(host = {}, dependencies = {}) {
   const requestDocker = dependencies.dockerRequest ?? dockerRequest;
   const requestBrowserRemote = dependencies.browserRemoteRequest ?? browserRemoteRequest;
   const now = dependencies.now ?? Date.now;
+  const browserCLI = createBrowserCLI({ docker: requestDocker, browser: requestBrowserRemote });
   let pendingLogin;
   let loginInFlight;
   const logoutInFlight = new Map();
@@ -33,6 +35,9 @@ export function createGoogleCloudPlatformBackend(host = {}, dependencies = {}) {
   return {
     async handle({ host: requestHost = {}, request }) {
       const activeProject = requireProject(requestHost.project ?? project);
+      if (requestHost.registerBrowserOAuthSession && requestHost.cancelBrowserOAuthSession) {
+        return browserCLI({ ...requestHost, project: activeProject }, request);
+      }
       const method = String(request.method).toUpperCase();
       if (method === "POST" && request.path === "install") {
         // 套件安裝不等於 CLI 就緒；前置依賴由狀態／操作入口檢查，避免鎖死宿主安裝交易。
@@ -48,7 +53,7 @@ export function createGoogleCloudPlatformBackend(host = {}, dependencies = {}) {
           onPendingLoginCleared: () => { pendingLogin = undefined; },
         }) };
       }
-      if (method === "POST" && request.path === "login") {
+      if (method === "POST" && (request.path === "login" || request.path === "sso/login")) {
         if (logoutRequested.has(activeProject)) throw extensionError(409, "GCP_LOGOUT_IN_PROGRESS", "Google Cloud logout is already in progress for this Project.");
         if (loginInFlight) return loginInFlight;
         loginInFlight = startProjectLogin(activeProject, requestDocker, requestBrowserRemote, runtimeContainerName, now, {
@@ -617,10 +622,11 @@ function dockerRequest(method, pathname, body, timeoutMs = 30_000, maxResponseBy
         });
         response.on("error", (error) => finish(extensionError(503, "GCP_DOCKER_UNAVAILABLE", "Docker is unavailable.")));
         response.on("end", () => {
-          const text = Buffer.concat(chunks).toString("utf8");
+          const bytes = Buffer.concat(chunks);
+          const text = bytes.toString("utf8");
           let parsed;
           try { parsed = text ? JSON.parse(text) : undefined; } catch { parsed = undefined; }
-          finish(undefined, false, { body: parsed, status: response.statusCode || 500, text, truncated });
+          finish(undefined, false, { body: parsed, status: response.statusCode || 500, text, bytes, truncated });
         });
       });
       request.on("error", () => finish(extensionError(503, "GCP_DOCKER_UNAVAILABLE", "Docker is unavailable.")));

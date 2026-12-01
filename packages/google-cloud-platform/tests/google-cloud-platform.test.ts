@@ -8,7 +8,7 @@ import { buildExtensionPackage } from "../../../scripts/build-extension-packages
 import { buildBrowserRemoteUrl, createGoogleCloudPlatformBackend, parseAuthorizationCallback } from "../source/backend/entry.js";
 
 const packageRoot = fileURLToPath(new URL("../source/", import.meta.url));
-const archivePath = fileURLToPath(new URL("../google-cloud-platform-2.0.4.aicxt", import.meta.url));
+const archivePath = fileURLToPath(new URL("../google-cloud-platform-2.1.0.aicxt", import.meta.url));
 const expectedPackageFiles = [
   "backend/entry.js", "config/extension.json", "extension.json", "frontend/entry.js",
   "runtime/README.md", "runtime/gcloud-project-selector.mjs", "runtime/gcloud-wrapper.sh", "runtime/install-gcloud.sh",
@@ -27,13 +27,13 @@ test("GCP package archives the main-runtime login UI without the gcloud_cli cont
   const buildInfo = JSON.parse(await readFile(new URL("../build-info.json", import.meta.url), "utf8"));
   const archivedFiles = [...files.keys()].sort();
 
-  assert.equal(manifest.version, "2.0.4");
+  assert.equal(manifest.version, "2.1.0");
   assert.equal(manifest.scope, "project");
   assert.deepEqual(archivedFiles, expectedPackageFiles);
   assert.deepEqual(archive, builtArchive);
   assert.equal(archivedManifest.extensionId, "google-cloud-platform");
-  assert.equal(archivedManifest.version, "2.0.4");
-  assert.equal(buildInfo.version, "2.0.4");
+  assert.equal(archivedManifest.version, "2.1.0");
+  assert.equal(buildInfo.version, "2.1.0");
   assert.equal(buildInfo.artifact.sha256, createHash("sha256").update(archive).digest("hex"));
   assert.equal(manifest.resources, undefined);
   assert.equal(manifest.pluginContributions, undefined);
@@ -42,7 +42,7 @@ test("GCP package archives the main-runtime login UI without the gcloud_cli cont
 
   assert.equal(manifestText, `${JSON.stringify(manifest, null, 2)}\n`);
 
-  for (const path of expectedPackageFiles.filter((path) => path !== "extension.json")) {
+  for (const path of expectedPackageFiles.filter((path) => path !== "extension.json" && path !== "backend/entry.js")) {
     const source = await readFile(`${packageRoot}${path}`);
     assert.deepEqual(files.get(path), source, `${path} in the archive must match its source`);
   }
@@ -50,9 +50,9 @@ test("GCP package archives the main-runtime login UI without the gcloud_cli cont
   const frontend = files.get("frontend/entry.js")!.toString("utf8");
   const backend = files.get("backend/entry.js")!.toString("utf8");
   const configuration = JSON.parse(files.get("config/extension.json")!.toString("utf8")) as Record<string, any>;
-  assert.match(frontend, /version: "2\.0\.4"/);
-  assert.match(frontend, /main runtime 的 gcloud listener 直接接收/);
-  assert.match(frontend, /Project 設定目錄只是預設選擇，不是存取控制/);
+  assert.match(frontend, /version: "2\.1\.0"/);
+  assert.match(frontend, /GCP Project ID/);
+  assert.match(backend, /registerBrowserOAuthSession/);
   assert.match(frontend, /legacy-cleanup/);
   assert.match(frontend, /window\.confirm/);
   assert.match(backend, /CLOUDSDK_CONFIG=\$\{configPath\}/);
@@ -61,7 +61,7 @@ test("GCP package archives the main-runtime login UI without the gcloud_cli cont
   assert.deepEqual(configuration.platforms, [{
     id: "google-cloud-platform",
     displayName: "Google Cloud Platform",
-    description: "由 main OpenCode runtime 透過遠端瀏覽器完成 Google 登入；main 與 workflow-test 共用 Extension data volume 中的 GCP 命名空間，日常操作使用 shell gcloud。",
+    description: "透過共用 Browser Remote 完成 Google SSO，登入成功後選擇並儲存 GCP Project ID；CLI 與憑證由 Backend 管理。",
     shortName: "GCP",
   }]);
 });

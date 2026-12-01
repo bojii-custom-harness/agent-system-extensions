@@ -2,10 +2,10 @@
   "schemaVersion": "agent-system.extension-package.v1",
   "extensionId": "google-cloud-platform",
   "displayName": "Google Cloud Platform",
-  "version": "2.0.4",
+  "version": "2.1.0",
   "metadata": { "projectOnlyMcp": true, "retirePreviousPluginContributions": true },
   "scope": "project",
-  "description": "Project-scoped Google Cloud login controls using the main OpenCode runtime and generic Extension data volume; general gcloud operations run through shell.",
+  "description": "Google SSO through common Browser Remote with backend-owned CLI and persistent GCP Project selection per Agent System Project.",
   "backend": {
     "entry": "backend/entry.js",
     "integrity": {
