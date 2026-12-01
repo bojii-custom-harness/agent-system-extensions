@@ -29,7 +29,7 @@ export async function mount(container, host, context = {}) {
   const projectName = typeof context.projectName === "string" ? context.projectName : "目前 Project";
   root.innerHTML = `
     <nav class="ado-cli-actions" aria-label="頁面導覽"><button data-back class="secondary" type="button">← 返回</button></nav>
-    <header><h1>Azure DevOps</h1><p class="ado-cli-note">Organization 與 Azure DevOps Project 設定及 Microsoft Entra SSO。Agent 在 Project 目錄透過 shell 直接執行 az；main 與 workflow-test 共用此 Project 的登入狀態。</p></header>
+    <header><h1>Azure DevOps</h1><p class="ado-cli-note">Azure CLI 安裝並執行於此 Project 的遠端 runtime 容器。Microsoft Entra 授權頁使用 Browser Remote；設定頁與 Agent shell 使用此 Project 的 Azure 登入資料。</p></header>
     <details><summary>Azure DevOps 登入與預設設定（選用）</summary><section class="ado-cli-card">
       <h2>Organization 與 Project</h2>
       <label class="ado-cli-field">Organization<input data-organization autocomplete="organization" placeholder="contoso" required></label>

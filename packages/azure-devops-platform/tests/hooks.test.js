@@ -92,7 +92,7 @@ test("Service Hooks persist generic events, isolate Projects, authenticate and d
   try {
     let runtime = await activate({}, { hooks: { root } });
     const host = { hookIngress: async () => ({ port: 4099, connector: "connected", url: "https://example.trycloudflare.com" }) };
-    const call = (project, path, body = {}, authorization) => runtime.handle({ host, request: prepareRequest({ method: "POST", path, body, headers: { authorization } }, { project, settings: {} }) });
+    const call = (project, path, body = {}, authorization) => runtime.handle({ host: { ...host, project }, request: prepareRequest({ method: "POST", path, body, headers: { authorization } }, { project, settings: {} }) });
     const configured = (await call("one", "hooks/status")).body;
     const token = configured.relativePath.split("/").at(-1);
     assert.equal(configured.url, `https://example.trycloudflare.com/hooks/azure-devops-platform/${token}`);
@@ -125,7 +125,7 @@ test("event rules dispatch to configured targets, retry only failures, and keep 
       if (input.target.kind === "bot" && failBot) throw Object.assign(new Error("offline"), { code: "OFFLINE" });
       return { id: "accepted" };
     } };
-    const call = (path, body = {}, authorization) => runtime.handle({ host, request: prepareRequest({ method: "POST", path, body, headers: { authorization } }, { project: "one", settings: {} }) });
+    const call = (path, body = {}, authorization) => runtime.handle({ host: { ...host, project: "one" }, request: prepareRequest({ method: "POST", path, body, headers: { authorization } }, { project: "one", settings: {} }) });
     const key = (await call("hooks/status")).body.relativePath.split("/").at(-1);
     await call("hooks/rules", { rules: targets.map((target, index) => ({ id: `rule-${index}`, eventType: "workitem.updated", targetKey: target.key, enabled: true, instruction: "Summarize" })) });
     const event = { id: "event-1", eventType: "workitem.updated", resource: { target: "forged" } };

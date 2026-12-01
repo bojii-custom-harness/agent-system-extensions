@@ -2,7 +2,7 @@
   "schemaVersion": "agent-system.extension-package.v1",
   "extensionId": "google-cloud-platform",
   "displayName": "Google Cloud Platform",
-  "version": "2.1.0",
+  "version": "2.2.1",
   "metadata": { "projectOnlyMcp": true, "retirePreviousPluginContributions": true },
   "scope": "project",
   "description": "Google SSO through common Browser Remote with backend-owned CLI and persistent GCP Project selection per Agent System Project.",

@@ -1,6 +1,7 @@
 import { randomBytes, createHash } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import { createHooks } from "./hooks.js";
+import { createProjectAzure } from "./project-cli.js";
 
 const DATA_DESTINATION = "/var/lib/agent-system/extensions";
 const DATA_ROOT = `${DATA_DESTINATION}/azure-devops-platform/projects`;
@@ -19,8 +20,10 @@ export async function activate(_host = {}, dependencies = {}) {
   const docker = dependencies.docker || dockerRequest;
   const browser = dependencies.browser || browserRemoteRequest;
   const resolveTenant = dependencies.resolveTenant || resolveOrganizationTenant;
+  const projectHandler = createProjectAzure({ browser, resolveTenant, hooks });
   return {
     async handle({ host, request }) {
+      if (!dependencies.docker) return projectHandler(host, request);
       if (request.method !== "POST") throw extensionError(405, "ADO_METHOD_NOT_ALLOWED", "Use POST.");
       if (request.path === "hooks/catalog") {
         const project = requireProject(request.trustedContext?.agentSystemProject);

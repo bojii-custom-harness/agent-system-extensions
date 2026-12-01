@@ -13,8 +13,8 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const PACKAGES = join(ROOT, "packages");
 const EXTENSION_IDS = ["azure-devops-platform", "google-cloud-platform", "gitlab", "open-design", "xmind"];
 const RELEASE_VERSIONS = {
-  "azure-devops-platform": "4.1.1",
-  "google-cloud-platform": "2.1.0",
+  "azure-devops-platform": "4.7.1",
+  "google-cloud-platform": "2.2.1",
   gitlab: "2.0.0",
   "open-design": "2.0.1",
   xmind: "2.0.1",
@@ -35,6 +35,7 @@ export async function buildExtensionPackage(extensionId) {
     const result = await build({ absWorkingDir: ROOT, entryPoints: ["packages/google-cloud-platform/source/backend/entry.js"], bundle: true, platform: "node", format: "esm", target: "node24", write: false });
     files.set("backend/entry.js", Buffer.from(result.outputFiles[0].contents));
     files.delete("backend/browser-cli.js");
+    files.delete("backend/project-cli.js");
   }
   if (extensionId === "azure-devops-platform") {
     const result = await build({
@@ -47,6 +48,7 @@ export async function buildExtensionPackage(extensionId) {
       write: false,
     });
     files.set("backend/cli-entry.js", Buffer.from(result.outputFiles[0].contents));
+    files.delete("backend/project-cli.js");
   }
   if (!files.has("extension.json")) throw new Error(`${extensionId} source is missing root extension.json`);
 

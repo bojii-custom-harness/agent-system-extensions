@@ -3,7 +3,7 @@ const STYLE = `.gcp{display:grid;gap:16px;max-width:680px;margin:0 auto;padding:
 export async function activate(host) {
   return {
     extensionId: "google-cloud-platform",
-    version: "2.1.0",
+    version: "2.2.1",
     editor: { mount(container, context = {}) { return mount(host, container, context); } },
   };
 }
@@ -32,10 +32,10 @@ function mount(host, container, context) {
   });
   navigation.append(backButton);
   root.prepend(navigation);
-  root.querySelector("h1 + p").textContent = "使用 Google 帳戶登入，登入成功後可設定此 Agent System Project 的預設 GCP Project ID。";
+  root.querySelector("h1 + p").textContent = "gcloud 安裝並執行於此 Project 的遠端 runtime 容器。登入成功後可設定此 Agent System Project 的預設 GCP Project ID。";
   const loginNotes = root.querySelectorAll(".gcp-card:first-of-type > p:not([data-status])");
   if (loginNotes[0]) loginNotes[0].textContent = "授權頁會在共用 Browser Remote 開啟；確認登入成功後自動關閉登入視窗。";
-  if (loginNotes[1]) loginNotes[1].textContent = "登入憑證與 GCP Project 設定保存於 Backend Extension 資料目錄。";
+  if (loginNotes[1]) loginNotes[1].textContent = "Google 登入憑證與 GCP Project 設定保存在此 Project 的遠端 runtime，供設定頁與 Agent shell 使用；與 Azure 登入資料分開維護。";
   const projectCard = document.createElement("section");
   projectCard.className = "gcp-card";
   projectCard.hidden = true;

@@ -1,14 +1,14 @@
 {
   "extensionId": "azure-devops-platform",
-  "version": "4.1.1",
+  "version": "4.7.1",
   "channel": "stable",
-  "tag": "azure-devops-platform-4.1.1",
+  "tag": "azure-devops-platform-4.7.1",
   "sourceRevision": "b3040627401c9fe6a6955051022f0e602d602398",
   "sourceTree": "e7404d57766fb26b67657e090f1ef90aee2c170c",
   "sourcePath": "backend/extension-packages/azure-devops-platform",
   "artifact": {
-    "name": "azure-devops-platform-4.1.1.aicxt",
-    "size": 34906,
-    "sha256": "8abdd99a09d9acf992bd10071f8642c74ffc29a08b655158d87d60288bf19fde"
+    "name": "azure-devops-platform-4.7.1.aicxt",
+    "size": 39466,
+    "sha256": "e611e1c9548473b53c124bdc4681f4495ceaa5242d1ad485b0906f7e9cd09330"
   }
 }

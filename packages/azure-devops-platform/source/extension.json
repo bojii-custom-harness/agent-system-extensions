@@ -2,7 +2,7 @@
   "schemaVersion": "agent-system.extension-package.v1",
   "extensionId": "azure-devops-platform",
   "displayName": "Azure DevOps 平台",
-  "version": "4.1.1",
+  "version": "4.7.1",
   "metadata": { "retirePreviousPluginContributions": true },
   "scope": "project",
   "retiredResources": [
@@ -17,8 +17,9 @@
       }
     }
   ],
-  "description": "Organization、Project 與 Microsoft Entra SSO；main 與 workflow-test 的 Agent 直接從 shell 使用 Azure CLI，依 Project 共用登入狀態。",
+  "description": "遠端 Project runtime Azure CLI、Organization／Project 設定及 Browser Remote Microsoft Entra SSO。",
   "backend": {
+    "lifecycle": { "install": "install", "restart": false },
     "entry": "backend/cli-entry.js",
     "integrity": {
       "backend/cli-entry.js": "sha256-PLACEHOLDER"

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { request as httpRequest } from "node:http";
 import { createBrowserCLI } from "./browser-cli.js";
+import { createProjectGoogle } from "./project-cli.js";
 
 const PROJECT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const RUNTIME_CONTAINER_DEFAULT = "agent-system-opencode-server";
@@ -27,6 +28,7 @@ export function createGoogleCloudPlatformBackend(host = {}, dependencies = {}) {
   const requestBrowserRemote = dependencies.browserRemoteRequest ?? browserRemoteRequest;
   const now = dependencies.now ?? Date.now;
   const browserCLI = createBrowserCLI({ docker: requestDocker, browser: requestBrowserRemote });
+  const projectHandler = createProjectGoogle(requestBrowserRemote);
   let pendingLogin;
   let loginInFlight;
   const logoutInFlight = new Map();
@@ -34,6 +36,7 @@ export function createGoogleCloudPlatformBackend(host = {}, dependencies = {}) {
 
   return {
     async handle({ host: requestHost = {}, request }) {
+      if (!dependencies.dockerRequest) return projectHandler(requestHost, request);
       const activeProject = requireProject(requestHost.project ?? project);
       if (requestHost.registerBrowserOAuthSession && requestHost.cancelBrowserOAuthSession) {
         return browserCLI({ ...requestHost, project: activeProject }, request);
